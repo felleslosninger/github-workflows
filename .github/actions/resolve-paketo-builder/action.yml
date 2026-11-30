@@ -1,0 +1,69 @@
+name: Resolve Paketo builder
+description: >-
+  Resolves the Paketo builder image to use. 'latest' becomes the newest tag pushed at least
+  min-age-hours ago, pinned by digest, so a freshly published (possibly compromised or broken)
+  builder is not picked up right away. Any other tag is used as-is.
+author: Digdir Platform Team
+
+inputs:
+  image-pack:
+    description: Paketo builder image name, e.g. builder-noble-java-tiny
+    required: true
+  image-pack-tag:
+    description: Builder tag. 'latest' applies the grace period; any other value is used as-is.
+    default: latest
+    required: false
+  min-age-hours:
+    description: Minimum age of the builder tag, in hours, when image-pack-tag is 'latest'
+    default: "24"
+    required: false
+
+outputs:
+  builder:
+    description: Builder image reference for pack --builder / spring-boot.build-image.builder
+    value: ${{ steps.resolve.outputs.builder }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve builder
+      id: resolve
+      shell: bash
+      env:
+        IMAGE_PACK: ${{ inputs.image-pack }}
+        IMAGE_PACK_TAG: ${{ inputs.image-pack-tag }}
+        MIN_AGE_HOURS: ${{ inputs.min-age-hours }}
+      run: |
+        set -euo pipefail
+        repo="paketobuildpacks/$IMAGE_PACK"
+        tag=""
+
+        if [[ "$IMAGE_PACK_TAG" != "latest" ]]; then
+          builder="$repo:$IMAGE_PACK_TAG"
+          echo "Using pinned builder $builder"
+        else
+          # Newest first. 'latest' is skipped so the age check applies to a version tag.
+          tags=$(curl -fsSL --retry 3 \
+            "https://hub.docker.com/v2/repositories/$repo/tags?page_size=100&ordering=last_updated")
+          cutoff=$(( $(date -u +%s) - MIN_AGE_HOURS * 3600 ))
+          read -r tag digest pushed < <(jq -r --argjson cutoff "$cutoff" '
+            [.results[]
+             | select(.name != "latest" and .digest != null and .tag_last_pushed != null)
+             | select((.tag_last_pushed | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) <= $cutoff)]
+            | first // empty
+            | "\(.name) \(.digest) \(.tag_last_pushed)"' <<< "$tags") || true
+
+          if [[ -z "$tag" ]]; then
+            echo "::error::No tag of $repo is older than ${MIN_AGE_HOURS}h among the 100 newest. Set image-pack-tag to a version explicitly."
+            exit 1
+          fi
+          # Digest, not tag: Docker Hub tags can be re-pushed after the age check
+          builder="$repo@$digest"
+          echo "Resolved $repo:latest to $tag ($digest), pushed $pushed"
+        fi
+
+        echo "builder=$builder" >> "$GITHUB_OUTPUT"
+        {
+          echo "### Paketo builder"
+          echo "- \`$builder\`${tag:+ (tag \`$tag\`)}"
+        } >> "$GITHUB_STEP_SUMMARY"
