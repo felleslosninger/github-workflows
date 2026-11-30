@@ -176,6 +176,9 @@ These are applicable to Spring Boot and Quarkus application types.
 | `image-pack` | `string` | `builder-noble-java-tiny` |
 | `image-pack-tag` | `string` | `latest` |
 
+`latest` resolves to the newest builder tag that is at least 24 hours old, pinned by
+digest, so a newly published builder is not used right away. Set a version to pin it.
+
 > [!TIP]
 > See the [Paketo builder image
 > docs](https://paketo.io/docs/reference/builders-reference/) for choices. Valid
