@@ -59,14 +59,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Free disk space
-      if: runner.os == 'Linux' && runner.environment == 'github-hosted'
-      shell: bash
-      run: |
-        df -h /
-        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-        df -h /
-
     - name: Start Trivy vulnerability scan ($SCAN_TYPE)
       shell: bash
       env:
