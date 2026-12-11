@@ -95,7 +95,7 @@ on:
         required: false
         type: string
       image-pack-tag:
-        description: "Docker image pack version tag"
+        description: Builder version tag. 'latest' uses the newest tag that is at least 24h old (pinned by digest); set a version to pin it
         default: "latest"
         required: false
         type: string

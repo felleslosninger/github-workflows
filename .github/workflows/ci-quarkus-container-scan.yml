@@ -50,7 +50,7 @@ on:
         required: false
         type: string
       image-pack-tag:
-        description: Docker image pack version tag
+        description: Builder version tag. 'latest' uses the newest tag that is at least 24h old (pinned by digest); set a version to pin it
         default: "latest"
         required: false
         type: string
@@ -183,13 +183,19 @@ jobs:
             "https://github.com/buildpacks/pack/releases/download/v${PACK_VERSION}/pack-v${PACK_VERSION}-linux.tgz" \
           | sudo tar -C /usr/local/bin --no-same-owner -xzv pack
 
+      - name: Resolve Paketo builder
+        id: builder
+        uses: felleslosninger/github-workflows/.github/actions/resolve-paketo-builder@main
+        with:
+          image-pack: ${{ inputs.image-pack }}
+          image-pack-tag: ${{ inputs.image-pack-tag }}
+
       - name: Build native image with Maven/Quarkus
         if: inputs.native == true
         env:
           IMAGE_NAME: ${{ steps.image-metadata.outputs.image-name }}
           IMAGE_TAG: ${{ steps.image-metadata.outputs.image-tag }}
-          IMAGE_PACK: ${{ inputs.image-pack }}
-          IMAGE_PACK_TAG: ${{ inputs.image-pack-tag }}
+          BUILDER: ${{ steps.builder.outputs.builder }}
           JAVA_VERSION: ${{ inputs.java-version }}
           APP_PATH: ${{ inputs.application-path }}
         run: |
@@ -197,7 +203,7 @@ jobs:
             --path "$APP_PATH" \
             --buildpack docker://paketobuildpacks/quarkus \
             --buildpack docker://paketobuildpacks/java-native-image \
-            --builder "paketobuildpacks/$IMAGE_PACK:$IMAGE_PACK_TAG" \
+            --builder "$BUILDER" \
             --volume "${HOME}/.m2:/home/cnb/.m2:rw" \
             --env BP_JVM_VERSION="$JAVA_VERSION" \
             --env BP_MAVEN_POM_FILE="./pom.xml" \
@@ -212,8 +218,7 @@ jobs:
         env:
           IMAGE_NAME: ${{ steps.image-metadata.outputs.image-name }}
           IMAGE_TAG: ${{ steps.image-metadata.outputs.image-tag }}
-          IMAGE_PACK: ${{ inputs.image-pack }}
-          IMAGE_PACK_TAG: ${{ inputs.image-pack-tag }}
+          BUILDER: ${{ steps.builder.outputs.builder }}
           JAVA_VERSION: ${{ inputs.java-version }}
           APP_PATH: ${{ inputs.application-path }}
         run: |
@@ -221,7 +226,7 @@ jobs:
             --path "$APP_PATH" \
             --buildpack docker://paketobuildpacks/quarkus \
             --buildpack docker://paketobuildpacks/java \
-            --builder "paketobuildpacks/$IMAGE_PACK:$IMAGE_PACK_TAG" \
+            --builder "$BUILDER" \
             --volume "${HOME}/.m2:/home/cnb/.m2:rw" \
             --env BP_JVM_VERSION="$JAVA_VERSION" \
             --env BP_MAVEN_POM_FILE="./pom.xml" \

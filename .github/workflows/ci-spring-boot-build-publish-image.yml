@@ -65,7 +65,7 @@ on:
         required: false
         type: string
       image-pack-tag:
-        description: Docker image pack version tag
+        description: Builder version tag. 'latest' uses the newest tag that is at least 24h old (pinned by digest); set a version to pin it
         default: "latest"
         required: false
         type: string
@@ -220,13 +220,19 @@ jobs:
             echo "- \`mvn versions\` was not executed" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Resolve Paketo builder
+        id: builder
+        uses: felleslosninger/github-workflows/.github/actions/resolve-paketo-builder@main
+        with:
+          image-pack: ${{ inputs.image-pack }}
+          image-pack-tag: ${{ inputs.image-pack-tag }}
+
       - name: Build Spring Boot image
         uses: felleslosninger/github-workflows/.github/actions/maven-run@main
         env:
           IMAGE_NAME: ${{ steps.image-metadata.outputs.image-name }}
           IMAGE_TAG: ${{ steps.image-metadata.outputs.image-tag }}
-          IMAGE_PACK: ${{ inputs.image-pack }}
-          IMAGE_PACK_TAG: ${{ inputs.image-pack-tag }}
+          BUILDER: ${{ steps.builder.outputs.builder }}
         with:
           # 'install' only for multi-module, so sibling modules land in ~/.m2.
           # build-image forks 'package', so 'install' on a single module would run tests twice.
@@ -236,7 +242,7 @@ jobs:
           # Pass values via env: extra-args is eval'ed in maven-run
           extra-args: >-
             -Dspring-boot.build-image.imageName="$IMAGE_NAME:$IMAGE_TAG"
-            -Dspring-boot.build-image.builder="paketobuildpacks/$IMAGE_PACK:$IMAGE_PACK_TAG"
+            -Dspring-boot.build-image.builder="$BUILDER"
             -Dspring-boot.build-image.createdDate=now
 
       - name: Run Trivy vulnerability scanner
