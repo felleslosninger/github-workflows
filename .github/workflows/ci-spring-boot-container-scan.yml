@@ -142,7 +142,7 @@ jobs:
 
     steps:
       - name: Free disk space
-        uses: felleslosninger/github-workflows/.github/actions/free-disk-space@main
+        uses: felleslosninger/github-workflows/.github/actions/free-disk-space@test-free-disk-space-action
 
       - name: Set image metadata
         id: image-metadata
