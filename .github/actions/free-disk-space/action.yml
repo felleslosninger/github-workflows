@@ -1,0 +1,14 @@
+name: Free disk space
+description: Removes large preinstalled tools that are not used by our workflows from GitHub-hosted Linux runners
+author: Digdir Platform Team
+
+runs:
+  using: composite
+  steps:
+    - name: Free disk space
+      if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+      shell: bash
+      run: |
+        df -h /
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+        df -h /

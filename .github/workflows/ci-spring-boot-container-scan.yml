@@ -141,18 +141,15 @@ jobs:
       contents: read
 
     steps:
+      - name: Free disk space
+        uses: felleslosninger/github-workflows/.github/actions/free-disk-space@main
+
       - name: Set image metadata
         id: image-metadata
         uses: felleslosninger/github-workflows/.github/actions/image-metadata@main
         with:
           image-name: ${{ inputs.image-name }}
           container-registry: "my-local-registry"
-
-      - name: Free disk space
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pin@v7.0.1
