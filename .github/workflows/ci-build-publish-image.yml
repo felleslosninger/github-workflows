@@ -150,6 +150,11 @@ on:
         type: string
         required: false
         default: ''
+      cbom-disable:
+        description: Disable CBOM (Cryptography Bill of Materials) generation with CBOMkit (Spring Boot only)
+        type: boolean
+        required: false
+        default: false
       docker-build-context:
         description: Docker build context directory (resolves COPY/ADD paths). Defaults to the repository root.
         default: "."
@@ -256,6 +261,7 @@ jobs:
       trivy-os-ignore-unfixed: ${{ inputs.trivy-os-ignore-unfixed }}
       trivy-os-severity: ${{ inputs.trivy-os-severity }}
       trivy-version: ${{ inputs.trivy-version }}
+      cbom-disable: ${{ inputs.cbom-disable }}
     secrets: inherit
 
   run-quarkus-build:

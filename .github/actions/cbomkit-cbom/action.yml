@@ -1,0 +1,135 @@
+name: CBOMkit CBOM generation
+description: Composite action for Cryptography Bill of Materials (CBOM) generation with CBOMkit
+author: Digdir Platform Team
+
+inputs:
+  artifact-id:
+    description: "Unique ID for the artifact (e.g., the app name)"
+    required: true
+  version:
+    description: "The version or tag of the artifact"
+    required: false
+  application-path:
+    description: "Path to scan, relative to the repository root. Must be built with Maven first"
+    default: "."
+    required: false
+  languages:
+    description: "Comma-separated languages to scan (java, python, csharp)"
+    default: "java"
+    required: false
+  upload-artifact:
+    description: "Whether to automatically upload the CBOM as a GitHub artifact"
+    default: "true"
+    required: false
+
+outputs:
+  filename:
+    description: "File name of the generated CBOM"
+    value: ${{ steps.meta.outputs.filename }}
+
+runs:
+  using: composite
+  steps:
+    - name: Start CBOM generation
+      shell: bash
+      run: |
+        echo "### CBOMkit CBOM generation" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Write inputs to summary
+      uses: felleslosninger/github-workflows/.github/actions/json-to-summary@main
+      with:
+        json-payload: ${{ toJson(inputs) }}
+        title: "CBOMkit CBOM inputs"
+
+    - name: Prepare CBOM metadata
+      id: meta
+      shell: bash
+      env:
+        ARTIFACT_ID: ${{ inputs.artifact-id }}
+        VERSION: ${{ inputs.version }}
+        RUN_NUMBER: ${{ github.run_number }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+      run: |
+        SAFE_NAME=$(echo "$ARTIFACT_ID" | tr '/. ' '-')
+
+        if [[ -n "$VERSION" ]]; then
+          VER_SUFFIX="$VERSION"
+        else
+          VER_SUFFIX="${RUN_NUMBER}-${RUN_ATTEMPT}"
+        fi
+
+        echo "filename=cbom-${SAFE_NAME}-${VER_SUFFIX}.json" >> "$GITHUB_OUTPUT"
+        echo "output-dir=${RUNNER_TEMP}/cbomkit-out" >> "$GITHUB_OUTPUT"
+
+    - name: Run CBOMkit
+      id: cbomkit
+      shell: bash
+      env:
+        CBOMKIT_IMAGE: ghcr.io/cbomkit/cbomkit-action:v2.4.0@sha256:e8a8cfbfbfe47c9e277bd7ab689f645314b838325216b1bc110f83f9cadcb38d
+        APP_PATH: ${{ inputs.application-path }}
+        LANGUAGES: ${{ inputs.languages }}
+        OUTPUT_DIR: ${{ steps.meta.outputs.output-dir }}
+        FILENAME: ${{ steps.meta.outputs.filename }}
+      run: |
+        set -euo pipefail
+        SCAN_DIR=$(realpath "${GITHUB_WORKSPACE}/${APP_PATH}")
+        mkdir -p "$OUTPUT_DIR" "${HOME}/.m2/repository"
+
+        docker run --rm \
+          --volume "${SCAN_DIR}:/github/workspace:ro" \
+          --volume "${HOME}/.m2/repository:/root/.m2/repository:ro" \
+          --volume "${OUTPUT_DIR}:/cbomkit-out" \
+          --workdir /tmp \
+          --env GITHUB_WORKSPACE=/github/workspace \
+          --env CBOMKIT_OUTPUT_DIR=/cbomkit-out \
+          --env CBOMKIT_LANGUAGES="$LANGUAGES" \
+          --env CBOMKIT_GENERATE_MODULE_CBOMS=false \
+          --env GITHUB_SERVER_URL \
+          --env GITHUB_REPOSITORY \
+          --env GITHUB_REF_NAME \
+          --env GITHUB_SHA \
+          "$CBOMKIT_IMAGE"
+
+        if [[ ! -f "${OUTPUT_DIR}/cbom.json" ]]; then
+          echo "::error::CBOMkit did not produce cbom.json"
+          exit 1
+        fi
+        cp "${OUTPUT_DIR}/cbom.json" "${GITHUB_WORKSPACE}/${FILENAME}"
+
+    - name: Publish CBOM status to summary
+      if: always()
+      shell: bash
+      env:
+        OUTCOME: ${{ steps.cbomkit.outcome }}
+        FILENAME: ${{ steps.meta.outputs.filename }}
+      run: |
+        if [[ "$OUTCOME" == "success" ]]; then
+          ASSETS=$(jq '[.components[]? | select(.type == "cryptographic-asset")] | length' "$FILENAME")
+          echo "> [!NOTE]"
+          echo "> **CBOM generated:** \`$FILENAME\` ($ASSETS cryptographic assets)"
+        else
+          echo "> [!WARNING]"
+          echo "> **CBOM generation failed:** Check the CBOMkit logs for details."
+        fi >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload CBOM artifact
+      if: inputs.upload-artifact == 'true' && steps.cbomkit.outcome == 'success'
+      id: upload
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: ${{ steps.meta.outputs.filename }}
+        path: ${{ steps.meta.outputs.filename }}
+        archive: false
+        retention-days: 14
+
+    - name: Publish upload status to summary
+      if: always() && inputs.upload-artifact == 'true'
+      shell: bash
+      env:
+        OUTCOME: ${{ steps.upload.outcome }}
+      run: |
+        if [[ "$OUTCOME" == "success" ]]; then
+          echo "- :white_check_mark: Artifact successfully uploaded to GitHub."
+        else
+          echo "- :x: Artifact upload failed or was skipped due to generation error."
+        fi >> "$GITHUB_STEP_SUMMARY"
