@@ -202,7 +202,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Run Trivy vulnerability scanner (image)
-        uses: felleslosninger/github-workflows/.github/actions/trivy-scan@main
+        uses: felleslosninger/github-workflows/.github/actions/trivy-scan@test-trivy-scan-free-disk-space
         with:
           image-ref: ${{ steps.image-metadata.outputs.image-name }}:${{ steps.image-metadata.outputs.image-tag }}
           application-path: ${{ inputs.application-path }}
