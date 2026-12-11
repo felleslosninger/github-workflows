@@ -263,7 +263,7 @@ jobs:
       - name: Run CBOMkit CBOM generation
         if: inputs.cbom-disable == false
         continue-on-error: true
-        uses: felleslosninger/github-workflows/.github/actions/cbomkit-cbom@main
+        uses: felleslosninger/github-workflows/.github/actions/cbomkit-cbom@cbom-generation
         with:
           artifact-id: ${{ steps.image-metadata.outputs.image-name }}
           version: ${{ steps.image-metadata.outputs.image-tag }}
