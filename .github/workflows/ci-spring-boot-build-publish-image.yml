@@ -154,11 +154,6 @@ on:
         type: string
         required: false
         default: ''
-      cbom-disable:
-        description: Disable CBOM (Cryptography Bill of Materials) generation with CBOMkit
-        type: boolean
-        required: false
-        default: false
 
     outputs:
       image-version:
@@ -259,15 +254,6 @@ jobs:
           os-ignore-unfixed: ${{ inputs.trivy-os-ignore-unfixed }}
           os-severity: ${{ inputs.trivy-os-severity }}
           trivy-version: ${{ inputs.trivy-version }}
-
-      - name: Run CBOMkit CBOM generation
-        if: inputs.cbom-disable == false
-        continue-on-error: true
-        uses: felleslosninger/github-workflows/.github/actions/cbomkit-cbom@cbom-generation
-        with:
-          artifact-id: ${{ steps.image-metadata.outputs.image-name }}
-          version: ${{ steps.image-metadata.outputs.image-tag }}
-          application-path: ${{ inputs.application-path }}
 
       - name: Container Registry login
         uses: felleslosninger/github-workflows/.github/actions/cr-login@main

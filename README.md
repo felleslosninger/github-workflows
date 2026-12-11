@@ -12,9 +12,6 @@ duplication, and to reduce maintenance for the Platform team
 
 - ARCHIVED: [acr-login](./.github/actions/archived-actions/acr-login/): This composite action
   is designed to login to Azure Container Registry via federated credentials
-- [cbomkit-cbom](./.github/actions/cbomkit-cbom): This composite action is
-  designed to generate and upload a Cryptography Bill of Materials (CBOM)
-  using CBOMkit
 - [cr-login](./.github/actions/cr-login/): This composite action is designed
   to login to Azure Container Registry via federated credentials, or GitHub
   Container Registry via GitHub token

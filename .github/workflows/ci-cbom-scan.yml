@@ -1,0 +1,72 @@
+name: Generate CBOM with CBOMkit
+
+permissions: {}
+
+on:
+  workflow_call:
+    inputs:
+      java-version:
+        description: Main version of java
+        default: "25"
+        required: false
+        type: string
+      java-distribution:
+        description: Java distribution to use
+        default: "liberica"
+        required: false
+        type: string
+      application-path:
+        description: Path to the Maven project, relative to the repository root
+        default: "./"
+        required: false
+        type: string
+
+jobs:
+  cbom:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Setup Maven environment
+        uses: felleslosninger/github-workflows/.github/actions/setup-maven-env@main
+        with:
+          java-version: ${{ inputs.java-version }}
+          java-distribution: ${{ inputs.java-distribution }}
+          server-username: ${{ secrets.GH_PACKAGES_READ_USER }}
+          server-password: ${{ secrets.GH_PACKAGES_READ_PAT }}
+
+      - name: Build with Maven
+        env:
+          APP_PATH: ${{ inputs.application-path }}
+        run: mvn -B package -DskipTests --file "${APP_PATH}pom.xml"
+
+      - name: Run CBOMkit
+        env:
+          CBOMKIT_IMAGE: ghcr.io/cbomkit/cbomkit-action:v2.4.0@sha256:e8a8cfbfbfe47c9e277bd7ab689f645314b838325216b1bc110f83f9cadcb38d
+          APP_PATH: ${{ inputs.application-path }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/cbom"
+          docker run --rm \
+            --volume "$(realpath "${GITHUB_WORKSPACE}/${APP_PATH}"):/github/workspace:ro" \
+            --volume "${HOME}/.m2/repository:/root/.m2/repository:ro" \
+            --volume "${RUNNER_TEMP}/cbom:/cbom" \
+            --workdir /tmp \
+            --env GITHUB_WORKSPACE=/github/workspace \
+            --env CBOMKIT_OUTPUT_DIR=/cbom \
+            --env CBOMKIT_LANGUAGES=java \
+            --env CBOMKIT_GENERATE_MODULE_CBOMS=false \
+            --env GITHUB_SERVER_URL \
+            --env GITHUB_REPOSITORY \
+            --env GITHUB_REF_NAME \
+            --env GITHUB_SHA \
+            "$CBOMKIT_IMAGE"
+
+      - name: Upload CBOM
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: cbom-${{ github.event.repository.name }}
+          path: ${{ runner.temp }}/cbom/cbom.json
+          if-no-files-found: error
