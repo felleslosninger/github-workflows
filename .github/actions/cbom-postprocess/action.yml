@@ -4,17 +4,17 @@ author: Digdir Digital lommebok Team
 
 inputs:
   modules-file:
-    description: "File with one module path per line, relative to the repository root (e.g. 'apps/my-app')"
+    description: "File with one module path per line, relative to the repository root (e.g. 'apps/my-app', or '.' for a project in the repository root)"
     required: true
   merged-file:
     description: "File name of the merged CBOM, written to 'cbom-dir'"
     required: true
   cbom-dir:
-    description: "Directory with the CBOMkit output (cbom_<module>.json)"
+    description: "Directory with the CBOMkit output (cbom_<module>.json, and cbom.json for a project in the repository root)"
     required: false
     default: "cbom"
   deps-dir:
-    description: "Directory with 'mvn dependency:list' output per module (<module-name>.txt)"
+    description: "Directory with 'mvn dependency:list' output per module (<module-name>.txt, root.txt for a project in the repository root)"
     required: false
     default: "deps"
 
@@ -37,10 +37,15 @@ runs:
 
         while IFS= read -r module; do
           [ -n "$module" ] || continue
-          "$ACTION_PATH/cbom-supplement.sh" \
-            "$module" \
-            "$CBOM_DIR/cbom_${module//\//.}.json" \
-            "$DEPS_DIR/$(basename "$module").txt"
+          if [ "$module" = "." ]; then
+            # CBOMkit only writes cbom.json for a project in the repository root
+            cbom_file="$CBOM_DIR/cbom.json"
+            deps_file="$DEPS_DIR/root.txt"
+          else
+            cbom_file="$CBOM_DIR/cbom_${module//\//.}.json"
+            deps_file="$DEPS_DIR/$(basename "$module").txt"
+          fi
+          "$ACTION_PATH/cbom-supplement.sh" "$module" "$cbom_file" "$deps_file"
         done < "$MODULES_FILE"
 
         "$ACTION_PATH/cbom-merge.sh" "$CBOM_DIR" "$CBOM_DIR/$MERGED_FILE"

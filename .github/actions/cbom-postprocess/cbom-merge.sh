@@ -8,11 +8,15 @@ OUT="${2:?output-file is missing}"
 
 shopt -s nullglob
 FILES=("$DIR"/cbom_*.json)
-[ ${#FILES[@]} -gt 0 ] || { echo "No cbom_*.json files in $DIR" >&2; exit 1; }
+if [ ${#FILES[@]} -eq 0 ]; then
+  # A project in the repository root has no module CBOM, only the consolidated cbom.json
+  [ -f "$DIR/cbom.json" ] || { echo "No cbom_*.json or cbom.json files in $DIR" >&2; exit 1; }
+  FILES=("$DIR/cbom.json")
+fi
 
 # Add the module (subfolder) as a property on each component, to see where a finding came from
 for f in "${FILES[@]}"; do
-  jq --arg mod "$(jq -r '[.metadata.properties[]? | select(.name=="subfolder") | .value][0] // "ukjend"' "$f")" '
+  jq --arg mod "$(jq -r '[.metadata.properties[]? | select(.name=="subfolder") | .value][0] // "."' "$f")" '
     (.components // []) | map(.properties = ((.properties // []) + [{"name":"module","value":$mod}]))
   ' "$f"
 done | jq -s 'add' > "$OUT.components.tmp"

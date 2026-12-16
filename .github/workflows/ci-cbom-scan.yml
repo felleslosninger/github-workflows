@@ -16,18 +16,22 @@
 #   The module CBOMs are finally merged into one CBOM named after
 #   'artifact-name'.
 #
-#   There is no root pom.xml in the supported repository layout: every module
-#   under 'libs/' and 'apps/' is its own Maven project. Libraries are built
-#   before applications so that applications resolve them locally.
+#   Two repository layouts are supported:
+#     - Monorepo without a root pom.xml, where every project under 'libs/' and
+#       'apps/' is its own Maven project. Libraries are built before
+#       applications so that applications resolve them locally.
+#     - Single project with the pom.xml in the repository root
+#       ('application-paths' is './', or empty and no 'libs/' or 'apps/').
 #
 #   Flow:
 #     1. Checkout repository
 #     2. Set up JDK (reads dependencies with the GH_PACKAGES_READ_* secrets)
-#     3. Resolve the modules to scan and build the CBOMkit exclude pattern
-#     4. For each module: 'mvn clean install', copy dependency jars (needed by
+#     3. Resolve the projects to scan and build the CBOMkit exclude pattern
+#     4. For each project: 'mvn clean install', copy dependency jars (needed by
 #        CBOMkit for symbol resolution) and list dependencies
-#     5. Run CBOMkit (one CBOM per module)
-#     6. Supplement the module CBOMs and merge them into one CBOM
+#     5. Run CBOMkit (one CBOM per project in a monorepo, one CBOM for the
+#        repository root project)
+#     6. Supplement the CBOMs and merge them into one CBOM
 #     7. Upload the CBOMs as workflow artifact
 #     8. Optionally push the CBOMs to GitHub Container Registry with ORAS
 #
@@ -51,8 +55,8 @@ on:
         description: Name of the CBOM package (ghcr.io/<repository>/<artifact-name>:<sha>), the workflow artifact and the merged CBOM file (<artifact-name>.json)
         required: true
         type: string
-      modules:
-        description: Space-separated list of Maven module directories relative to the repository root, without trailing slash (e.g. 'apps/my-app libs/my-lib'). Each directory must contain a pom.xml. When empty, all modules under 'libs/' and 'apps/' are scanned, libraries first
+      application-paths:
+        description: Space-separated list of paths to Maven projects relative to the repository root, each with a trailing slash (e.g. 'apps/my-app/ libs/my-lib/'). Use './' for a project with the pom.xml in the repository root. Each path must contain a pom.xml. When empty, all projects under 'libs/' and 'apps/' are scanned (libraries first), or the root project if there is no 'libs/' or 'apps/' directory
         default: ""
         required: false
         type: string
@@ -108,29 +112,38 @@ jobs:
           server-password: ${{ secrets.GH_PACKAGES_READ_PAT }}
 
       # CBOMkit scans the whole workspace and has no scan root option. All
-      # modules that are not selected are therefore excluded with a regex
+      # projects that are not selected are therefore excluded with a regex
       # (matched against paths relative to the repository root). Test sources
       # are excluded because setting CBOMKIT_EXCLUDE replaces the default.
-      - name: Resolve modules
+      - name: Resolve projects
         env:
-          MODULES: ${{ inputs.modules }}
+          APPLICATION_PATHS: ${{ inputs.application-paths }}
         run: |
           set -euo pipefail
 
-          modules=()
-          if [ -n "${MODULES// /}" ]; then
-            read -r -a modules <<< "$MODULES"
+          paths=()
+          if [ -n "${APPLICATION_PATHS// /}" ]; then
+            read -r -a paths <<< "$APPLICATION_PATHS"
           else
             # Libraries first, then applications
-            for module in libs/* apps/*; do
-              [ -d "$module" ] && modules+=("$module")
+            for path in libs/* apps/*; do
+              [ -d "$path" ] && paths+=("$path")
             done
+            # Not a monorepo: use the project in the repository root
+            if [ "${#paths[@]}" -eq 0 ]; then
+              paths+=(".")
+            fi
           fi
 
           : > cbom-modules.txt
-          for module in "${modules[@]}"; do
-            if ! [[ "$module" =~ ^(apps|libs)/[A-Za-z0-9._-]+$ ]]; then
-              echo "::error::Invalid module path: $module"
+          for path in "${paths[@]}"; do
+            # Normalize: 'apps/my-app/' and './apps/my-app' -> 'apps/my-app', './' -> '.'
+            module="${path%/}"
+            module="${module#./}"
+            [ -n "$module" ] || module="."
+
+            if [ "$module" != "." ] && ! [[ "$module" =~ ^(apps|libs)/[A-Za-z0-9._-]+$ ]]; then
+              echo "::error::Invalid application path: $path"
               exit 1
             fi
             if [ ! -f "$module/pom.xml" ]; then
@@ -141,27 +154,33 @@ jobs:
           done
 
           if [ ! -s cbom-modules.txt ]; then
-            echo "::error::No modules to scan"
+            echo "::error::No projects to scan"
             exit 1
           fi
 
-          names="$(xargs -n1 basename < cbom-modules.txt | paste -sd'|' -)"
-          echo "CBOMKIT_EXCLUDE=^(apps|libs)/(?!(${names})(/|\$)).*,.*/src/test/.*,^cbom-deps/.*,^deps/.*" >> "$GITHUB_ENV"
+          common="(.*/)?src/test/.*,^cbom-deps/.*,^deps/.*"
+          if grep -qx "." cbom-modules.txt; then
+            # Project in the repository root: nothing to exclude except tests and build output
+            echo "CBOMKIT_EXCLUDE=${common}" >> "$GITHUB_ENV"
+          else
+            names="$(xargs -n1 basename < cbom-modules.txt | paste -sd'|' -)"
+            echo "CBOMKIT_EXCLUDE=^(apps|libs)/(?!(${names})(/|\$)).*,${common}" >> "$GITHUB_ENV"
+          fi
 
-          echo "### CBOM modules" >> "$GITHUB_STEP_SUMMARY"
+          echo "### CBOM projects" >> "$GITHUB_STEP_SUMMARY"
           while IFS= read -r module; do
             echo "- \`${module}\`" >> "$GITHUB_STEP_SUMMARY"
           done < cbom-modules.txt
 
       # CBOMkit resolves symbols against jar files. Spring Boot fat jars are not
       # usable for that (nested jars), so the dependencies are copied flat.
-      - name: Build modules and collect dependencies
+      - name: Build projects and collect dependencies
         run: |
           set -euo pipefail
 
           mkdir -p cbom-deps deps
           while IFS= read -r module; do
-            name="$(basename "$module")"
+            if [ "$module" = "." ]; then name="root"; else name="$(basename "$module")"; fi
             echo "::group::${module}"
             mvn -B -U -f "${module}/pom.xml" clean install -DskipTests
             mvn -B -f "${module}/pom.xml" dependency:copy-dependencies -DoutputDirectory="${GITHUB_WORKSPACE}/cbom-deps"

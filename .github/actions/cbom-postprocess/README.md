@@ -27,10 +27,10 @@ The module CBOMs are then merged into one CBOM. Components with the same
 
 | Input | Description | Required | Default |
 | :---- | :---------- | :------- | :------ |
-| `modules-file` | File with one module path per line, relative to the repository root (e.g. `apps/my-app`). | `true` | |
+| `modules-file` | File with one module path per line, relative to the repository root (e.g. `apps/my-app`, or `.` for a project with the `pom.xml` in the repository root). | `true` | |
 | `merged-file` | File name of the merged CBOM, written to `cbom-dir`. | `true` | |
-| `cbom-dir` | Directory with the CBOMkit output (`cbom_<module>.json`, where `/` in the module path is replaced with `.`). | false | `"cbom"` |
-| `deps-dir` | Directory with `mvn dependency:list` output per module (`<module-name>.txt`). | false | `"deps"` |
+| `cbom-dir` | Directory with the CBOMkit output (`cbom_<module>.json`, where `/` in the module path is replaced with `.`, and `cbom.json` for a project in the repository root). | false | `"cbom"` |
+| `deps-dir` | Directory with `mvn dependency:list` output per module (`<module-name>.txt`, `root.txt` for a project in the repository root). | false | `"deps"` |
 
 ## Outputs
 
@@ -59,6 +59,11 @@ CBOMkit runs as a Docker container as root, so the action first changes the
 owner of `cbom-dir` to the runner user. It then runs
 [cbom-supplement.sh](./cbom-supplement.sh) for each module in `modules-file`,
 and finally [cbom-merge.sh](./cbom-merge.sh) to merge all `cbom_*.json` files.
+
+CBOMkit does not write a module CBOM for a project in the repository root, only
+the consolidated `cbom.json`. For a module path of `.` the action therefore
+supplements `cbom.json`, and the merge uses `cbom.json` when there are no
+`cbom_*.json` files.
 
 The source code detection is pattern based, so it only finds algorithms that
 are written as constants in the code. Algorithms that come from configuration
