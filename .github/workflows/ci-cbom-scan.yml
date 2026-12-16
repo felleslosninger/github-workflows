@@ -195,10 +195,8 @@ jobs:
           CBOMKIT_OUTPUT_DIR: cbom
           CBOMKIT_JAVA_JAR_DIR: cbom-deps
 
-      # When this workflow is moved to felleslosninger/github-workflows, change to:
-      # felleslosninger/github-workflows/.github/actions/cbom-postprocess@main
       - name: Supplement and merge CBOM
-        uses: ./.github/actions/cbom-postprocess
+        uses: felleslosninger/github-workflows/.github/actions/cbom-postprocess@main
         with:
           modules-file: cbom-modules.txt
           merged-file: ${{ inputs.artifact-name }}.json
