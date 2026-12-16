@@ -1,0 +1,46 @@
+name: CBOM Postprocess
+description: Supplements CBOMkit output with cryptography that CBOMkit does not detect (Nimbus JOSE, COSE/walt.id, cryptographic libraries) and merges the module CBOMs into one CBOM
+author: Digdir Digital lommebok Team
+
+inputs:
+  modules-file:
+    description: "File with one module path per line, relative to the repository root (e.g. 'apps/my-app')"
+    required: true
+  merged-file:
+    description: "File name of the merged CBOM, written to 'cbom-dir'"
+    required: true
+  cbom-dir:
+    description: "Directory with the CBOMkit output (cbom_<module>.json)"
+    required: false
+    default: "cbom"
+  deps-dir:
+    description: "Directory with 'mvn dependency:list' output per module (<module-name>.txt)"
+    required: false
+    default: "deps"
+
+runs:
+  using: composite
+  steps:
+    - name: Supplement and merge CBOM
+      shell: bash
+      env:
+        MODULES_FILE: ${{ inputs.modules-file }}
+        MERGED_FILE: ${{ inputs.merged-file }}
+        CBOM_DIR: ${{ inputs.cbom-dir }}
+        DEPS_DIR: ${{ inputs.deps-dir }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+
+        # CBOMkit runs as root in Docker, make the output writable for the runner user
+        sudo chown -R "$(id -u):$(id -g)" "$CBOM_DIR"
+
+        while IFS= read -r module; do
+          [ -n "$module" ] || continue
+          "$ACTION_PATH/cbom-supplement.sh" \
+            "$module" \
+            "$CBOM_DIR/cbom_${module//\//.}.json" \
+            "$DEPS_DIR/$(basename "$module").txt"
+        done < "$MODULES_FILE"
+
+        "$ACTION_PATH/cbom-merge.sh" "$CBOM_DIR" "$CBOM_DIR/$MERGED_FILE"
