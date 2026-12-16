@@ -117,15 +117,18 @@ jobs:
         run: |
           set -euo pipefail
 
+          modules=()
           if [ -n "${MODULES// /}" ]; then
-            list="$(printf '%s\n' $MODULES)"
+            read -r -a modules <<< "$MODULES"
           else
-            list="$(ls -dU libs/*/ apps/*/ 2>/dev/null | sed 's#/$##')"
+            # Libraries first, then applications
+            for module in libs/* apps/*; do
+              [ -d "$module" ] && modules+=("$module")
+            done
           fi
 
           : > cbom-modules.txt
-          while IFS= read -r module; do
-            [ -n "$module" ] || continue
+          for module in "${modules[@]}"; do
             if ! [[ "$module" =~ ^(apps|libs)/[A-Za-z0-9._-]+$ ]]; then
               echo "::error::Invalid module path: $module"
               exit 1
@@ -135,7 +138,7 @@ jobs:
               exit 1
             fi
             echo "$module" >> cbom-modules.txt
-          done <<< "$list"
+          done
 
           if [ ! -s cbom-modules.txt ]; then
             echo "::error::No modules to scan"
@@ -146,7 +149,9 @@ jobs:
           echo "CBOMKIT_EXCLUDE=^(apps|libs)/(?!(${names})(/|\$)).*,.*/src/test/.*,^cbom-deps/.*,^deps/.*" >> "$GITHUB_ENV"
 
           echo "### CBOM modules" >> "$GITHUB_STEP_SUMMARY"
-          sed 's/^/- `/; s/$/`/' cbom-modules.txt >> "$GITHUB_STEP_SUMMARY"
+          while IFS= read -r module; do
+            echo "- \`${module}\`" >> "$GITHUB_STEP_SUMMARY"
+          done < cbom-modules.txt
 
       # CBOMkit resolves symbols against jar files. Spring Boot fat jars are not
       # usable for that (nested jars), so the dependencies are copied flat.
