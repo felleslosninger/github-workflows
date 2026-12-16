@@ -30,7 +30,7 @@ The module CBOMs are then merged into one CBOM. Components with the same
 | `modules-file` | File with one module path per line, relative to the repository root (e.g. `apps/my-app`, or `.` for a project with the `pom.xml` in the repository root). | `true` | |
 | `merged-file` | File name of the merged CBOM, written to `cbom-dir`. | `true` | |
 | `cbom-dir` | Directory with the CBOMkit output (`cbom_<module>.json`, where `/` in the module path is replaced with `.`, and `cbom.json` for a project in the repository root). | false | `"cbom"` |
-| `deps-dir` | Directory with `mvn dependency:list` output per module (`<module-name>.txt`, `root.txt` for a project in the repository root). | false | `"deps"` |
+| `deps-dir` | Directory with `mvn dependency:list` output per module (`<module path>.txt` where `/` in the module path is replaced with `.`, e.g. `apps.my-app.txt`, and `root.txt` for a project in the repository root). | false | `"deps"` |
 
 ## Outputs
 

@@ -163,8 +163,11 @@ jobs:
             # Project in the repository root: nothing to exclude except tests and build output
             echo "CBOMKIT_EXCLUDE=${common}" >> "$GITHUB_ENV"
           else
-            names="$(xargs -n1 basename < cbom-modules.txt | paste -sd'|' -)"
-            echo "CBOMKIT_EXCLUDE=^(apps|libs)/(?!(${names})(/|\$)).*,${common}" >> "$GITHUB_ENV"
+            # Exclude everything under apps/ and libs/ except the selected projects.
+            # Full paths are used (so 'libs/common' does not select 'apps/common'),
+            # with regex metacharacters escaped (dots are allowed in module names).
+            selected="$(sed -E 's/[][\\.*^$()+?{|]/\\&/g' cbom-modules.txt | paste -sd'|' -)"
+            echo "CBOMKIT_EXCLUDE=^(?!(?:${selected})(?:/|\$))(?:apps|libs)/.*,${common}" >> "$GITHUB_ENV"
           fi
 
           echo "### CBOM projects" >> "$GITHUB_STEP_SUMMARY"
@@ -180,7 +183,8 @@ jobs:
 
           mkdir -p cbom-deps deps
           while IFS= read -r module; do
-            if [ "$module" = "." ]; then name="root"; else name="$(basename "$module")"; fi
+            # Key by the full module path, so 'libs/common' and 'apps/common' do not collide
+            if [ "$module" = "." ]; then name="root"; else name="${module//\//.}"; fi
             echo "::group::${module}"
             mvn -B -U -f "${module}/pom.xml" clean install -DskipTests
             mvn -B -f "${module}/pom.xml" dependency:copy-dependencies -DoutputDirectory="${GITHUB_WORKSPACE}/cbom-deps"

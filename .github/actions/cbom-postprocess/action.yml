@@ -14,7 +14,7 @@ inputs:
     required: false
     default: "cbom"
   deps-dir:
-    description: "Directory with 'mvn dependency:list' output per module (<module-name>.txt, root.txt for a project in the repository root)"
+    description: "Directory with 'mvn dependency:list' output per module (<module path with / replaced by .>.txt, e.g. apps.my-app.txt, root.txt for a project in the repository root)"
     required: false
     default: "deps"
 
@@ -43,7 +43,7 @@ runs:
             deps_file="$DEPS_DIR/root.txt"
           else
             cbom_file="$CBOM_DIR/cbom_${module//\//.}.json"
-            deps_file="$DEPS_DIR/$(basename "$module").txt"
+            deps_file="$DEPS_DIR/${module//\//.}.txt"
           fi
           "$ACTION_PATH/cbom-supplement.sh" "$module" "$cbom_file" "$deps_file"
         done < "$MODULES_FILE"
