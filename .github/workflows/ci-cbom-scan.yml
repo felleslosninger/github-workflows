@@ -164,9 +164,12 @@ jobs:
             echo "CBOMKIT_EXCLUDE=${common}" >> "$GITHUB_ENV"
           else
             # Exclude everything under apps/ and libs/ except the selected projects.
-            # Full paths are used (so 'libs/common' does not select 'apps/common'),
-            # with regex metacharacters escaped (dots are allowed in module names).
-            selected="$(sed -E 's/[][\\.*^$()+?{|]/\\&/g' cbom-modules.txt | paste -sd'|' -)"
+            # Full paths are used (so 'libs/common' does not select 'apps/common').
+            # Module paths are validated to [A-Za-z0-9._-], so only the dot needs escaping.
+            selected=""
+            while IFS= read -r module; do
+              selected="${selected:+${selected}|}${module//./\\.}"
+            done < cbom-modules.txt
             echo "CBOMKIT_EXCLUDE=^(?!(?:${selected})(?:/|\$))(?:apps|libs)/.*,${common}" >> "$GITHUB_ENV"
           fi
 
