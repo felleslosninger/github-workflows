@@ -203,7 +203,7 @@ jobs:
           CBOMKIT_JAVA_JAR_DIR: cbom-deps
 
       - name: Supplement and merge CBOM
-        uses: felleslosninger/github-workflows/.github/actions/cbom-postprocess@EUW-2243
+        uses: felleslosninger/github-workflows/.github/actions/cbom-postprocess@main
         with:
           modules-file: cbom-modules.txt
           merged-file: ${{ inputs.artifact-name }}.json
