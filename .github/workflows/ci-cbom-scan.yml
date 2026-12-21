@@ -1,0 +1,249 @@
+# Workflow Name: Generate CBOM for Maven modules
+#
+# Owner: Digdir Digital lommebok Team
+#
+# Purpose:
+#   This workflow generates a Cryptography Bill of Materials (CBOM, CycloneDX
+#   1.6) for one or more Maven modules in a monorepo, and publishes it to
+#   GitHub Container Registry (ghcr.io) as an OCI artifact and as a workflow
+#   artifact.
+#
+#   CBOMkit only detects cryptography that is selected through the JCA API and
+#   the BouncyCastle lightweight API. Libraries such as Nimbus JOSE and COSE
+#   (walt.id) are not detected, so the 'cbom-postprocess' action supplements
+#   each module CBOM with algorithms found in source code and with the
+#   cryptographic libraries (and versions) found in the resolved dependencies.
+#   The module CBOMs are finally merged into one CBOM named after
+#   'artifact-name'.
+#
+#   Two repository layouts are supported:
+#     - Monorepo without a root pom.xml, where every project under 'libs/' and
+#       'apps/' is its own Maven project. Libraries are built before
+#       applications so that applications resolve them locally.
+#     - Single project with the pom.xml in the repository root
+#       ('application-paths' is './', or empty and no 'libs/' or 'apps/').
+#
+#   Flow:
+#     1. Checkout repository
+#     2. Set up JDK (reads dependencies with the GH_PACKAGES_READ_* secrets)
+#     3. Resolve the projects to scan and build the CBOMkit exclude pattern
+#     4. For each project: 'mvn clean install', copy dependency jars (needed by
+#        CBOMkit for symbol resolution) and list dependencies
+#     5. Run CBOMkit (one CBOM per project in a monorepo, one CBOM for the
+#        repository root project)
+#     6. Supplement the CBOMs and merge them into one CBOM
+#     7. Upload the CBOMs as workflow artifact
+#     8. Optionally push the CBOMs to GitHub Container Registry with ORAS
+#
+# Trigger:
+#   Triggered by workflow calls (workflow_call)
+#
+# Inputs:
+#   See input section
+#
+# Outputs:
+#   None
+
+name: Generate CBOM for Maven modules
+
+permissions: {}
+
+on:
+  workflow_call:
+    inputs:
+      artifact-name:
+        description: Name of the CBOM package (ghcr.io/<repository>/<artifact-name>:<sha>), the workflow artifact and the merged CBOM file (<artifact-name>.json)
+        required: true
+        type: string
+      application-paths:
+        description: Space-separated list of paths to Maven projects relative to the repository root, each with a trailing slash (e.g. 'apps/my-app/ libs/my-lib/'). Use './' for a project with the pom.xml in the repository root. Each path must contain a pom.xml. When empty, all projects under 'libs/' and 'apps/' are scanned (libraries first), or the root project if there is no 'libs/' or 'apps/' directory
+        default: ""
+        required: false
+        type: string
+      push:
+        description: Push the CBOM to GitHub Container Registry
+        default: true
+        required: false
+        type: boolean
+      java-distribution:
+        description: Java distribution to use
+        default: "liberica"
+        required: false
+        type: string
+      java-version:
+        description: Main version of java
+        default: "25"
+        required: false
+        type: string
+    secrets:
+      GH_PACKAGES_READ_USER:
+        description: Username used to read Maven dependencies from GitHub packages
+        required: true
+      GH_PACKAGES_READ_PAT:
+        description: Token used to read Maven dependencies from GitHub packages
+        required: true
+
+jobs:
+  inputs-to-summary:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write inputs to summary
+        uses: felleslosninger/github-workflows/.github/actions/json-to-summary@main
+        with:
+          json-payload: ${{ toJson(inputs) }}
+          title: "CBOM scan inputs"
+
+  cbom-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # Push the CBOM to ghcr.io
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pin@v7.0.1
+
+      - name: Setup Maven environment
+        uses: felleslosninger/github-workflows/.github/actions/setup-maven-env@main
+        with:
+          java-version: ${{ inputs.java-version }}
+          java-distribution: ${{ inputs.java-distribution }}
+          cache-path: "**/pom.xml"
+          server-username: ${{ secrets.GH_PACKAGES_READ_USER }}
+          server-password: ${{ secrets.GH_PACKAGES_READ_PAT }}
+
+      # CBOMkit scans the whole workspace and has no scan root option. All
+      # projects that are not selected are therefore excluded with a regex
+      # (matched against paths relative to the repository root). Test sources
+      # are excluded because setting CBOMKIT_EXCLUDE replaces the default.
+      - name: Resolve projects
+        env:
+          APPLICATION_PATHS: ${{ inputs.application-paths }}
+        run: |
+          set -euo pipefail
+
+          paths=()
+          if [ -n "${APPLICATION_PATHS// /}" ]; then
+            read -r -a paths <<< "$APPLICATION_PATHS"
+          else
+            # Libraries first, then applications
+            for path in libs/* apps/*; do
+              [ -d "$path" ] && paths+=("$path")
+            done
+            # Not a monorepo: use the project in the repository root
+            if [ "${#paths[@]}" -eq 0 ]; then
+              paths+=(".")
+            fi
+          fi
+
+          : > cbom-modules.txt
+          for path in "${paths[@]}"; do
+            # Normalize: 'apps/my-app/' and './apps/my-app' -> 'apps/my-app', './' -> '.'
+            module="${path%/}"
+            module="${module#./}"
+            [ -n "$module" ] || module="."
+
+            if [ "$module" != "." ] && ! [[ "$module" =~ ^(apps|libs)/[A-Za-z0-9._-]+$ ]]; then
+              echo "::error::Invalid application path: $path"
+              exit 1
+            fi
+            if [ ! -f "$module/pom.xml" ]; then
+              echo "::error::Could not find $module/pom.xml"
+              exit 1
+            fi
+            echo "$module" >> cbom-modules.txt
+          done
+
+          if [ ! -s cbom-modules.txt ]; then
+            echo "::error::No projects to scan"
+            exit 1
+          fi
+
+          common="(.*/)?src/test/.*,^cbom-deps/.*,^deps/.*"
+          if grep -qx "." cbom-modules.txt; then
+            # Project in the repository root: nothing to exclude except tests and build output
+            echo "CBOMKIT_EXCLUDE=${common}" >> "$GITHUB_ENV"
+          else
+            # Exclude everything under apps/ and libs/ except the selected projects.
+            # Full paths are used (so 'libs/common' does not select 'apps/common').
+            # Module paths are validated to [A-Za-z0-9._-], so only the dot needs escaping.
+            selected=""
+            while IFS= read -r module; do
+              selected="${selected:+${selected}|}${module//./\\.}"
+            done < cbom-modules.txt
+            echo "CBOMKIT_EXCLUDE=^(?!(?:${selected})(?:/|\$))(?:apps|libs)/.*,${common}" >> "$GITHUB_ENV"
+          fi
+
+          echo "### CBOM projects" >> "$GITHUB_STEP_SUMMARY"
+          while IFS= read -r module; do
+            echo "- \`${module}\`" >> "$GITHUB_STEP_SUMMARY"
+          done < cbom-modules.txt
+
+      # CBOMkit resolves symbols against jar files. Spring Boot fat jars are not
+      # usable for that (nested jars), so the dependencies are copied flat.
+      - name: Build projects and collect dependencies
+        run: |
+          set -euo pipefail
+
+          mkdir -p cbom-deps deps
+          while IFS= read -r module; do
+            # Key by the full module path, so 'libs/common' and 'apps/common' do not collide
+            if [ "$module" = "." ]; then name="root"; else name="${module//\//.}"; fi
+            echo "::group::${module}"
+            mvn -B -U -f "${module}/pom.xml" clean install -DskipTests
+            mvn -B -f "${module}/pom.xml" dependency:copy-dependencies -DoutputDirectory="${GITHUB_WORKSPACE}/cbom-deps"
+            mvn -B -f "${module}/pom.xml" dependency:list -DincludeScope=runtime -DoutputFile="${GITHUB_WORKSPACE}/deps/${name}.txt"
+            echo "::endgroup::"
+          done < cbom-modules.txt
+
+      - name: Generate CBOM
+        uses: cbomkit/cbomkit-action@17adf71b991c3a3c7634f1050749430c2c665608 # pin@v2.4.0
+        env:
+          CBOMKIT_LANGUAGES: java
+          CBOMKIT_OUTPUT_DIR: cbom
+          CBOMKIT_JAVA_JAR_DIR: cbom-deps
+
+      - name: Supplement and merge CBOM
+        uses: felleslosninger/github-workflows/.github/actions/cbom-postprocess@main
+        with:
+          modules-file: cbom-modules.txt
+          merged-file: ${{ inputs.artifact-name }}.json
+
+      - name: Upload CBOM as workflow artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # pin@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: cbom/*.json
+          if-no-files-found: error
+
+      - name: Install ORAS
+        if: ${{ inputs.push }}
+        uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # pin@v1
+
+      - name: Log in to GitHub Container Registry
+        if: ${{ inputs.push }}
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | oras login ghcr.io -u "$ACTOR" --password-stdin
+
+      - name: Push CBOM to GitHub Container Registry
+        if: ${{ inputs.push }}
+        working-directory: cbom
+        env:
+          ARTIFACT_NAME: ${{ inputs.artifact-name }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          # The repository name must be lowercase for ghcr.io
+          repo="$(echo "$REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          files=()
+          for f in *.json; do
+            files+=("$f:application/json")
+          done
+
+          oras push \
+            "ghcr.io/${repo}/${ARTIFACT_NAME}:${SHA}" \
+            --artifact-type application/vnd.cyclonedx+json \
+            "${files[@]}"

@@ -34,6 +34,7 @@
 /.github/workflows/archived-workflows/ci-maven-install-deploy-lib.yml   @felleslosninger/plattform @felleslosninger/pipeline-owners
 /.github/workflows/misc-publish-dev-docker.yml       @felleslosninger/plattform @felleslosninger/pipeline-owners
 /.github/workflows/on-pr-label.yml                   @felleslosninger/plattform @felleslosninger/pipeline-owners
+/.github/workflows/ci-cbom-scan.yml                  @felleslosninger/plattform @felleslosninger/pipeline-owners
 # ---------------------------------------------------------------------------
 
 # Guard the governance file itself. Keep this as the last rule so that no rule
